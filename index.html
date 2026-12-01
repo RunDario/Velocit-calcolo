@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Misuratore Velocità m/min</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --accent: #38bdf8;
+      --good: #22c55e;
+      --warn: #f59e0b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 12px;
+      gap: 12px;
+    }
+    h1 {
+      font-size: 1.15rem;
+      margin: 4px 0;
+      text-align: center;
+      color: var(--accent);
+    }
+    .viewer {
+      position: relative;
+      width: 100%;
+      max-width: 640px;
+      border-radius: 14px;
+      overflow: hidden;
+      background: #000;
+      border: 2px solid #334155;
+    }
+    video { display: none; }
+    canvas {
+      width: 100%;
+      height: auto;
+      display: block;
+      touch-action: manipulation;
+    }
+    .readout {
+      width: 100%;
+      max-width: 640px;
+      background: var(--card);
+      border-radius: 14px;
+      padding: 14px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      text-align: center;
+      border: 1px solid #334155;
+    }
+    .metric-big {
+      grid-column: span 2;
+      background: #0b1220;
+      padding: 12px;
+      border-radius: 10px;
+    }
+    .metric-big .val {
+      font-size: 2.6rem;
+      font-weight: 800;
+      color: var(--good);
+      line-height: 1.1;
+    }
+    .metric-big .lbl {
+      font-size: 0.85rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .sub-box {
+      background: #0b1220;
+      padding: 8px;
+      border-radius: 8px;
+    }
+    .sub-box .val { font-size: 1.2rem; font-weight: 700; }
+    .sub-box .lbl { font-size: 0.75rem; color: var(--muted); }
+
+    .controls {
+      width: 100%;
+      max-width: 640px;
+      background: var(--card);
+      border-radius: 14px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      border: 1px solid #334155;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    label { font-size: 0.85rem; color: var(--muted); }
+    select, input[type="number"], input[type="range"] {
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid #475569;
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 0.9rem;
+    }
+    input[type="number"] { width: 90px; }
+    button {
+      background: var(--accent);
+      color: #082f49;
+      border: none;
+      border-radius: 8px;
+      padding: 9px 14px;
+      font-weight: 700;
+      font-size: 0.9rem;
+      cursor: pointer;
+    }
+    button.secondary { background: #334155; color: var(--text); }
+    button.warn { background: var(--warn); color: #1c1917; }
+    .status {
+      font-size: 0.82rem;
+      color: #cbd5e1;
+      background: #0f172a;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border-left: 3px solid var(--accent);
+    }
+    .security-note {
+      width: 100%;
+      max-width: 640px;
+      font-size: 0.75rem;
+      color: var(--muted);
+      text-align: center;
+      padding: 4px 8px;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>Rilevatore Velocità Fotocamera (m/min)</h1>
+
+  <div class="viewer">
+    <video id="video" playsinline autoplay muted></video>
+    <canvas id="canvas"></canvas>
+  </div>
+
+  <div class="readout">
+    <div class="metric-big">
+      <div class="val" id="speedMMin">0.0</div>
+      <div class="lbl">Velocità attuale (metri / minuto)</div>
+    </div>
+    <div class="sub-box">
+      <div class="val" id="speedMS">0.00 m/s</div>
+      <div class="lbl">Metri al secondo</div>
+    </div>
+    <div class="sub-box">
+      <div class="val" id="scaleInfo">100 px = 1.00 m</div>
+      <div class="lbl">Scala calibrazione</div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <div class="status" id="statusText">
+      Premi "Avvia Fotocamera" per iniziare. Tieni il dispositivo ben fermo.
+    </div>
+
+    <div class="row">
+      <button id="startBtn">Avvia Fotocamera</button>
+      <button id="switchCamBtn" class="secondary">Cambia Camera</button>
+      <button id="calibrateBtn" class="warn">Calibra 2 punti</button>
+    </div>
+
+    <div class="row">
+      <label for="axisSelect">Direzione movimento:</label>
+      <select id="axisSelect">
+        <option value="horizontal">Orizzontale (Sinistra ↔ Destra)</option>
+        <option value="vertical">Verticale (Alto ↕ Basso)</option>
+      </select>
+    </div>
+
+    <div class="row">
+      <label for="realMeters">Distanza reale tra i 2 punti (metri):</label>
+      <input type="number" id="realMeters" step="0.01" min="0.01" value="1.00" />
+    </div>
+
+    <div class="row">
+      <label for="thresholdRange">Sensibilità movimento: <span id="threshVal">35</span></label>
+      <input type="range" id="thresholdRange" min="15" max="90" value="35" />
+    </div>
+
+    <div class="row">
+      <label for="smoothingRange">Filtro stabilità lettura: <span id="smoothVal">0.25</span></label>
+      <input type="range" id="smoothingRange" min="0.05" max="0.80" step="0.05" value="0.25" />
+    </div>
+  </div>
+
+  <div class="security-note">
+    Nota privacy: tutto il flusso video viene elaborato localmente nel browser. Nessun dato, immagine o chiave viene salvato o inviato a server esterni.
+  </div>
+
+  <script>
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+    const startBtn = document.getElementById('startBtn');
+    const switchCamBtn = document.getElementById('switchCamBtn');
+    const calibrateBtn = document.getElementById('calibrateBtn');
+    const axisSelect = document.getElementById('axisSelect');
+    const realMetersInput = document.getElementById('realMeters');
+    const thresholdRange = document.getElementById('thresholdRange');
+    const smoothingRange = document.getElementById('smoothingRange');
+
+    const speedMMinEl = document.getElementById('speedMMin');
+    const speedMSEl = document.getElementById('speedMS');
+    const scaleInfoEl = document.getElementById('scaleInfo');
+    const statusText = document.getElementById('statusText');
+    const threshValEl = document.getElementById('threshVal');
+    const smoothValEl = document.getElementById('smoothVal');
+
+    let stream = null;
+    let useEnvironmentCam = true;
+    let running = false;
+
+    // Buffer a bassa risoluzione per calcolo rapido del movimento
+    const procCanvas = document.createElement('canvas');
+    const procCtx = procCanvas.getContext('2d', { willReadFrequently: true });
+    const PROC_W = 160;
+    let procH = 120;
+
+    let prevGray = null;
+    let prevCentroid = null;
+    let prevTime = null;
+    let smoothedSpeedMS = 0;
+
+    // Calibrazione (pixel su canvas principale)
+    let calibrating = false;
+    let calPoints = [];
+    let pixelsPerMeter = 200; // valore iniziale di default
+
+    thresholdRange.addEventListener('input', () => {
+      threshValEl.textContent = thresholdRange.value;
+    });
+
+    smoothingRange.addEventListener('input', () => {
+      smoothValEl.textContent = Number(smoothingRange.value).toFixed(2);
+    });
+
+    realMetersInput.addEventListener('change', updateScaleFromPoints);
+
+    async function startCamera() {
+      if (stream) {
+        stream.getTracks().forEach(t => t.stop());
+      }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: useEnvironmentCam ? { ideal: 'environment' } : 'user',
+            width: { ideal: 640 },
+            height: { ideal: 480 }
+          },
+          audio: false
+        });
+        video.srcObject = stream;
+        await video.play();
+
+        canvas.width = video.videoWidth || 640;
+        canvas.height = video.videoHeight || 480;
+        procH = Math.round((canvas.height / canvas.width) * PROC_W);
+        procCanvas.width = PROC_W;
+        procCanvas.height = procH;
+
+        prevGray = null;
+        prevCentroid = null;
+        prevTime = null;
+
+        if (!running) {
+          running = true;
+          requestAnimationFrame(processFrame);
+        }
+        statusText.textContent = 'Fotocamera attiva. Usa "Calibra 2 punti" per impostare la scala reale.';
+      } catch (err) {
+        statusText.textContent = 'Errore accesso fotocamera: ' + err.message + ' (verifica permessi e HTTPS).';
+      }
+    }
+
+    startBtn.addEventListener('click', startCamera);
+
+    switchCamBtn.addEventListener('click', () => {
+      useEnvironmentCam = !useEnvironmentCam;
+      startCamera();
+    });
+
+    calibrateBtn.addEventListener('click', () => {
+      calibrating = true;
+      calPoints = [];
+      statusText.textContent = 'Calibrazione attiva: tocca il PRIMO punto di riferimento sul video.';
+    });
+
+    canvas.addEventListener('click', (e) => {
+      if (!calibrating) return;
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = canvas.width / rect.width;
+      const scaleY = canvas.height / rect.height;
+      const x = (e.clientX - rect.left) * scaleX;
+      const y = (e.clientY - rect.top) * scaleY;
+
+      calPoints.push({ x, y });
+
+      if (calPoints.length === 1) {
+        statusText.textContent = 'Primo punto salvato. Ora tocca il SECONDO punto di riferimento.';
+      } else if (calPoints.length === 2) {
+        calibrating = false;
+        updateScaleFromPoints();
+        statusText.textContent = 'Calibrazione completata! Ora inquadra l’oggetto in movimento.';
+      }
+    });
+
+    function updateScaleFromPoints() {
+      if (calPoints.length < 2) return;
+      const dx = calPoints[1].x - calPoints[0].x;
+      const dy = calPoints[1].y - calPoints[0].y;
+      const distPx = Math.hypot(dx, dy);
+      const meters = Math.max(0.01, parseFloat(realMetersInput.value) || 1);
+      if (distPx > 5) {
+        pixelsPerMeter = distPx / meters;
+        scaleInfoEl.textContent = `${Math.round(distPx)} px = ${meters.toFixed(2)} m`;
+      }
+    }
+
+    function processFrame(now) {
+      if (!running) return;
+      requestAnimationFrame(processFrame);
+
+      if (video.readyState < 2) return;
+
+      // Disegna frame corrente sul canvas visibile
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+      // Copia ridotta per analisi pixel veloce
+      procCtx.drawImage(video, 0, 0, PROC_W, procH);
+      const frameData = procCtx.getImageData(0, 0, PROC_W, procH).data;
+      const totalPixels = PROC_W * procH;
+      const gray = new Uint8Array(totalPixels);
+
+      for (let i = 0, p = 0; i < frameData.length; i += 4, p++) {
+        // Luminanza rapida
+        gray[p] = (frameData[i] * 0.299 + frameData[i + 1] * 0.587 + frameData[i + 2] * 0.114) | 0;
+      }
+
+      let detected = false;
+      let cx = 0;
+      let cy = 0;
+
+      if (prevGray) {
+        const thresh = Number(thresholdRange.value);
+        let sumX = 0;
+        let sumY = 0;
+        let count = 0;
+
+        for (let y = 0; y < procH; y++) {
+          const rowOffset = y * PROC_W;
+          for (let x = 0; x < PROC_W; x++) {
+            const idx = rowOffset + x;
+            const diff = Math.abs(gray[idx] - prevGray[idx]);
+            if (diff > thresh) {
+              sumX += x;
+              sumY += y;
+              count++;
+            }
+          }
+        }
+
+        // Soglia minima di pixel attivi per evitare rumore del sensore
+        if (count > 12 && count < totalPixels * 0.65) {
+          detected = true;
+          // Riporta coordinate sulla scala del canvas principale
+          cx = (sumX / count) * (canvas.width / PROC_W);
+          cy = (sumY / count) * (canvas.height / procH);
+        }
+      }
+
+      prevGray = gray;
+
+      const axis = axisSelect.value;
+
+      if (detected) {
+        const posPx = axis === 'horizontal' ? cx : cy;
+
+        if (prevCentroid !== null && prevTime !== null) {
+          const dt = (now - prevTime) / 1000; // secondi
+          if (dt > 0.005 && dt < 0.5) {
+            const deltaPx = Math.abs(posPx - prevCentroid);
+            const deltaMeters = deltaPx / pixelsPerMeter;
+            const instSpeedMS = deltaMeters / dt;
+
+            const alpha = Number(smoothingRange.value);
+            smoothedSpeedMS = smoothedSpeedMS * (1 - alpha) + instSpeedMS * alpha;
+          }
+        }
+
+        prevCentroid = posPx;
+        prevTime = now;
+
+        // Disegna mirino e linea guida sul soggetto rilevato
+        ctx.strokeStyle = '#22c55e';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        if (axis === 'horizontal') {
+          ctx.moveTo(cx, 0);
+          ctx.lineTo(cx, canvas.height);
+        } else {
+          ctx.moveTo(0, cy);
+          ctx.lineTo(canvas.width, cy);
+        }
+        ctx.stroke();
+
+        ctx.fillStyle = '#22c55e';
+        ctx.beginPath();
+        ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Decadimento morbido a zero se il movimento si ferma
+        smoothedSpeedMS *= 0.85;
+        if (smoothedSpeedMS < 0.005) {
+          smoothedSpeedMS = 0;
+          prevCentroid = null;
+          prevTime = null;
+        }
+      }
+
+      // Disegna eventuali punti di calibrazione
+      if (calPoints.length > 0) {
+        ctx.fillStyle = '#f59e0b';
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 3;
+        calPoints.forEach(pt => {
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 7, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        if (calPoints.length === 2) {
+          ctx.beginPath();
+          ctx.moveTo(calPoints[0].x, calPoints[0].y);
+          ctx.lineTo(calPoints[1].x, calPoints[1].y);
+          ctx.stroke();
+        }
+      }
+
+      const speedMMin = smoothedSpeedMS * 60;
+      speedMMinEl.textContent = speedMMin.toFixed(1);
+      speedMSEl.textContent = `${smoothedSpeedMS.toFixed(2)} m/s`;
+    }
+  </script>
+</body>
+</html>
